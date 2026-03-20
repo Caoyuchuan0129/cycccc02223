@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>京广高铁度湿地水鸟行为干扰分析工具</title>
+    <style>
+        body { font-family: "Microsoft YaHei", Arial, sans-serif; margin: 20px; background-color: #f4f7f6; color: #333; }
+        h1, h2, h3 { color: #2c3e50; margin-bottom: 5px; }
+        .card { background: #fff; padding: 20px; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); margin-bottom: 20px; }
+        .flex-container { display: flex; gap: 20px; }
+        .flex-item { flex: 1; }
+        textarea { width: 100%; height: 180px; padding: 10px; border: 1px solid #ccc; border-radius: 5px; resize: vertical; box-sizing: border-box; font-family: monospace; white-space: pre; }
+        .control-panel { margin-top: 15px; background: #e8f4f8; padding: 15px; border-radius: 5px; }
+        label { font-weight: bold; margin-right: 10px; }
+        input[type="number"] { padding: 5px; width: 80px; border: 1px solid #ccc; border-radius: 4px; }
+        button { background-color: #3498db; color: white; border: none; padding: 10px 20px; font-size: 16px; border-radius: 4px; cursor: pointer; font-weight: bold; width: 100%; margin-top: 10px;}
+        button:hover { background-color: #2980b9; }
+        table { width: 100%; border-collapse: collapse; margin-top: 15px; font-size: 14px; background: #fff; }
+        th, td { border: 1px solid #ddd; padding: 8px; text-align: center; }
+        th { background-color: #ecf0f1; position: sticky; top: 0; box-shadow: 0 2px 2px -1px rgba(0,0,0,0.1); z-index: 10;}
+        .trend-away { color: #e67e22; font-weight: bold; }
+        .trend-closer { color: #27ae60; font-weight: bold; }
+        .trend-start { color: #3498db; font-weight: bold; }
+        .obj-divider td { border-bottom: 3px solid #2c3e50; } 
+        .details-summary { cursor: pointer; font-weight: bold; color: #2980b9; margin-bottom: 5px; }
+        details { background: #fafafa; padding: 10px; border: 1px solid #eee; border-radius: 4px; margin-bottom: 5px; }
+        .hidden { display: none; }
+        .tag { display: inline-block; background: #2ecc71; color: white; padding: 2px 6px; border-radius: 3px; font-size: 12px; margin-left: 5px;}
+        .train-8 { color: #27ae60; font-weight: bold; } 
+        .train-16 { color: #d35400; font-weight: bold; }
+        .diff-legend span { display: inline-block; padding: 2px 6px; border-radius: 3px; font-weight: bold; color: white; font-size: 12px; margin-right: 5px;}
+    </style>
+</head>
+<body>
+
+    <div class="card">
+        <h1>鸟类行为与高铁干扰智能分析系统</h1>
+        <br>
+        <div class="flex-container">
+            <div class="flex-item">
+                <label>1. 高铁记录 <span class="tag">含车厢节数</span></label>
+                <textarea id="textTrain"></textarea>
+            </div>
+            <div class="flex-item">
+                <label>2. 观测对象 <span class="tag">含时间域</span></label>
+                <textarea id="textObject"></textarea>
+            </div>
+            <div class="flex-item">
+                <label>3. 行为数据 <span class="tag">含位移信标</span></label>
+                <textarea id="textBehavior"></textarea>
+            </div>
+        </div>
+
+        <div class="control-panel">
+            <label>瞬时动作影响窗口 (秒 \(\pm\)):</label>
+            <input type="number" id="windowSec" value="30" min="5" max="300">
+            <span style="color: #666; font-size: 13px;">(注：觅食成功率窗口将自动在此基础上+15s)</span>
+            <button onclick="runAnalysis()">开始科学解析</button>
+        </div>
+    </div>
+
+    <div id="resultArea" class="hidden">
+        <div class="card">
+            <h2>一、 空间距离与避让趋势分析（区间回溯算法）</h2>
+            <div id="distanceTableContainer" style="max-height: 450px; overflow-y: auto;"></div>
+        </div>
+
+        <div class="card">
+            <h2>二、 敏感瞬时行为异常追踪关联</h2>
+            <p>包含：e(惊飞), k(警示鸣叫), l(张望), m(警戒), n(加速移动)。时差(+)表示高铁后，(-)表示高铁前。</p>
+            <div class="diff-legend" style="margin-bottom: 10px; font-size: 13px;">
+                时差颜色说明：
+                <span style="background: #e74c3c;">0-3s</span>
+                <span style="background: #e67e22;">4-8s</span>
+                <span style="background: #f39c12;">9-15s</span>
+                <span style="background: #8e44ad;">16-30s</span>
+                <span style="background: #3498db;">31-45s</span>
+                <span style="background: #7f8c8d;">46-60s</span>
+            </div>
+            <div id="sensitiveTableContainer" style="max-height: 400px; overflow-y: auto;"></div>
+        </div>
+
+        <div class="card">
+            <h2>三、 全行为频率对比评估 (已剔除位移代码 s~w)</h2>
+            <p>评估比例颜色说明：<span style="color: #e74c3c; font-weight:bold;">红色 (>1)</span> 激化；<span style="color: #27ae60; font-weight:bold;">绿色 (<1)</span> 抑制；<span style="color: #3498db; font-weight:bold;">蓝色 (0)</span> 消失。</p>
+            <div id="freqTableContainer" style="max-height: 400px; overflow-y: auto;"></div>
+            
+            <h3 style="margin-top:25px;">📊 觅食成功率专项分析 (成功率 = c / (a+b+c))</h3>
+            <p style="font-size: 13px; color: #666;">* 窗口期已根据设定自动扩展 15s 进行灵敏度捕捉。</p>
+            <div id="foragingTableContainer"></div>
+        </div>
+
+        <div class="card">
+            <h2>四、 列车独立事件影响详情 (支持折叠比对)</h2>
+            <div id="windowDetailsContainer"></div>
+        </div>
+    </div>
+
+<script>
+    const behaviorDict = {'a':'觅食','b':'进食','c':'觅食成功','d':'饮水','e':'起飞/惊飞','f':'降落','g':'理羽','h':'交流鸣叫','i':'互动行为（积极）','j':'互动行为（消极）','k':'警示鸣叫','l':'张望（3s）','m':'警戒','n':'加速移动','o':'集群','p':'分散','q':'归岸','r':'离岸'};
+    const distanceDict = {'s':{name:'0-30m',level:1},'t':{name:'30-60m',level:2},'u':{name:'60-100m',level:3},'v':{name:'100-150m',level:4},'w':{name:'150-250m',level:5}};
+    const sensitiveCodes = ['e', 'k', 'l', 'm', 'n']; 
+    const positionCodes = ['s', 't', 'u', 'v', 'w']; 
+
+    function extractDate(text) {
+        const match = text.match(/日期[\s\t]+(\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2})/);
+        return match ? match[1].replace(/-/g, '/') + " " : "2026/01/30 ";
+    }
+
+    function getTrainLabel(t) {
+        if (!t) return '-';
+        let cls = t.cars.includes('8') ? 'train-8' : (t.cars.includes('16') ? 'train-16' : '');
+        return `<span class="${cls}">${t.id}(${t.cars}编组)</span>`;
+    }
+
+    function runAnalysis() {
+        const textTrain = document.getElementById('textTrain').value;
+        const textObject = document.getElementById('textObject').value;
+        const textBehavior = document.getElementById('textBehavior').value;
+        const windowSec = parseInt(document.getElementById('windowSec').value) || 30;
+
+        const trainDate = extractDate(textTrain);
+        const behaviorDate = extractDate(textBehavior);
+
+        try {
+            const trainTimes = [];
+            textTrain.split('\n').forEach(l => {
+                let p = l.trim().split(/[\t]+|\s{2,}/);
+                if(p.length >= 3 && p[2].includes(':')) {
+                    trainTimes.push({ id: p[0], cars: p[1], time: new Date(trainDate + p[2]).getTime() });
+                }
+            });
+
+            const obsObjects = {};
+            textObject.split('\n').forEach(l => {
+                let p = l.trim().split(/[\t]+|\s{2,}/);
+                if(p.length >= 7 && p[5].includes(':')) {
+                    let s = new Date(p[5].replace('T', ' ').replace(/-/g, '/')).getTime();
+                    let e = new Date(p[6].replace('T', ' ').replace(/-/g, '/')).getTime();
+                    obsObjects[p[0]] = { species: p[1], start: s, end: e, durationMin: (e - s) / 60000 };
+                }
+            });
+
+            const normalBehaviors = [];
+            const distanceNodes = []; 
+            let currObjId = null;
+            textBehavior.split('\n').forEach(l => {
+                let line = l.trim();
+                if(line.includes('观测对象编号')) {
+                    let match = line.match(/观测对象编号[\s\t]+([A-Za-z0-9]+)/);
+                    if(match) currObjId = match[1];
+                }
+                let p = line.split(/[\t]+|\s{2,}/);
+                if(p.length >= 3 && currObjId && p[2].includes(':')) {
+                    let code = p[1].toLowerCase();
+                    let bTime = new Date(behaviorDate + p[2]).getTime();
+                    let record = { objId: currObjId, code: code, time: bTime };
+                    positionCodes.includes(code) ? distanceNodes.push(record) : normalBehaviors.push(record);
+                }
+            });
+
+            const windowMs = windowSec * 1000;
+            const forageWindowMs = (windowSec + 15) * 1000;
+
+            // 一、空间距离
+            let nodeGroups = {};
+            distanceNodes.forEach(n => { if(!nodeGroups[n.objId]) nodeGroups[n.objId] = []; nodeGroups[n.objId].push(n); });
+            let distHtml = '<table><tr><th>对象编号</th><th>物种</th><th>节点时间</th><th>轨迹</th><th>趋势判定</th><th>关联高铁</th></tr>';
+            for(let id in nodeGroups) {
+                let nodes = nodeGroups[id].sort((a,b) => a.time - b.time); 
+                let species = obsObjects[id] ? obsObjects[id].species : '-';
+                nodes.forEach((curr, i) => {
+                    let prevTime = i > 0 ? nodes[i-1].time : (obsObjects[id] ? obsObjects[id].start : curr.time - 60000);
+                    let prevInfo = i > 0 ? distanceDict[nodes[i-1].code] : null;
+                    let currInfo = distanceDict[curr.code];
+                    let trendStr = !prevInfo ? "始现" : (currInfo.level > prevInfo.level ? "避让/远离 ↑" : (currInfo.level < prevInfo.level ? "靠近高铁线 ↓" : "徘徊"));
+                    let trendClass = !prevInfo ? "trend-start" : (currInfo.level > prevInfo.level ? "trend-away" : (currInfo.level < prevInfo.level ? "trend-closer" : ""));
+                    let ts = trainTimes.filter(t => t.time >= prevTime && t.time <= curr.time);
+                    distHtml += `<tr${i === nodes.length - 1 ? ' class="obj-divider"' : ''}><td>${id}</td><td>${species}</td><td>${new Date(curr.time).toLocaleTimeString('zh-CN',{hour12:false})}</td><td>${prevInfo?prevInfo.name+'→':''}${currInfo.name}</td><td class="${trendClass}">${trendStr}</td><td>${ts.map(t=>getTrainLabel(t)).join('<br>')}</td></tr>`;
+                });
+            }
+            document.getElementById('distanceTableContainer').innerHTML = distHtml + '</table>';
+
+            // 二、敏感行为
+            let matchedSen = [];
+            normalBehaviors.filter(b => sensitiveCodes.includes(b.code)).forEach(b => {
+                let nearest = null; let minD = Infinity;
+                trainTimes.forEach(t => { let d = Math.abs(b.time - t.time); if(d < minD) { minD = d; nearest = t; } });
+                if(nearest && (minD/1000) <= windowSec) matchedSen.push({ record: b, train: nearest, diff: (b.time - nearest.time)/1000 });
+            });
+            matchedSen.sort((a,b) => a.record.objId.localeCompare(b.record.objId) || a.record.time - b.record.time);
+            let senHtml = '<table><tr><th>时间</th><th>对象编号</th><th>物种</th><th>敏感动作</th><th>关联高铁</th><th>时差(秒)</th></tr>';
+            matchedSen.forEach((item, idx) => {
+                let absD = Math.abs(item.diff);
+                let color = absD<=3?'#e74c3c':absD<=8?'#e67e22':absD<=15?'#f39c12':absD<=30?'#8e44ad':'#3498db';
+                let isLast = !matchedSen[idx+1] || matchedSen[idx+1].record.objId !== item.record.objId;
+                senHtml += `<tr${isLast?' class="obj-divider"':''}><td>${new Date(item.record.time).toLocaleTimeString('zh-CN',{hour12:false})}</td><td>${item.record.objId}</td><td>${obsObjects[item.record.objId].species}</td><td>${behaviorDict[item.record.code]}</td><td>${getTrainLabel(item.train)}</td><td style="color:${color};font-weight:bold;">${item.diff>0?'+':''}${item.diff.toFixed(1)}</td></tr>`;
+            });
+            document.getElementById('sensitiveTableContainer').innerHTML = senHtml + '</table>';
+
+            // 三、频率 & 成功率
+            const stats = {};
+            normalBehaviors.forEach(b => {
+                if(!stats[b.objId]) stats[b.objId] = {};
+                if(!stats[b.objId][b.code]) stats[b.objId][b.code] = { bg: 0, win: 0, fWin: 0 };
+                stats[b.objId][b.code].bg++; 
+                if(trainTimes.some(t => Math.abs(b.time - t.time) <= windowMs)) stats[b.objId][b.code].win++; 
+                if(['a','b','c'].includes(b.code) && trainTimes.some(t => Math.abs(b.time - t.time) <= forageWindowMs)) stats[b.objId][b.code].fWin++;
+            });
+
+            let freqHtml = '<table><tr><th>观测对象</th><th>物种</th><th>代码</th><th>含义</th><th>背景率</th><th>窗口率</th><th>评估比例</th></tr>';
+            let forageHtml = '<table><tr><th>观测对象</th><th>物种</th><th>背景成功率</th><th>窗口成功率</th><th>变化幅度</th></tr>';
+            
+            for(let id in stats) {
+                let obj = obsObjects[id]; if(!obj) continue;
+                let winMin = 0;
+                trainTimes.forEach(t => {
+                    let s = Math.max(obj.start, t.time - windowMs), e = Math.min(obj.end, t.time + windowMs);
+                    if(e > s) winMin += (e - s) / 60000;
+                });
+                winMin = winMin || 0.0001;
+
+                let getV = (c, f) => (stats[id][c] ? stats[id][c][f] : 0);
+                let bgT = getV('a','bg')+getV('b','bg')+getV('c','bg'), winT = getV('a','fWin')+getV('b','fWin')+getV('c','fWin');
+                let bgS = bgT===0?0:getV('c','bg')/bgT, winS = winT===0?0:getV('c','fWin')/winT;
+                let fDiff = winS - bgS;
+                forageHtml += `<tr><td>${id}</td><td>${obj.species}</td><td>${(bgS*100).toFixed(2)}%</td><td>${(winS*100).toFixed(2)}%</td><td style="color:${fDiff<0?'#e74c3c':'#27ae60'};font-weight:bold;">${fDiff>0?'+':''}${(fDiff*100).toFixed(2)}%</td></tr>`;
+
+                let codes = Object.keys(stats[id]).sort();
+                codes.forEach((code, i) => {
+                    let s = stats[id][code]; let br = s.bg / obj.durationMin; let wr = s.win / winMin;
+                    let ratio = br === 0 ? (wr>0?999:0) : wr/br;
+                    let ratioStyle = ratio > 1 ? "color:#e74c3c;font-weight:bold;" : (ratio === 0 ? "color:#3498db;font-weight:bold;" : "color:#27ae60;font-weight:bold;");
+                    freqHtml += `<tr${i===codes.length-1?' class="obj-divider"':''}><td>${id}</td><td>${obj.species}</td><td>${code.toUpperCase()}</td><td>${behaviorDict[code]}</td><td>${br.toFixed(3)}</td><td>${wr.toFixed(3)}</td><td style="${ratioStyle}">${ratio>100?'∞':ratio.toFixed(2)}</td></tr>`;
+                });
+            }
+            document.getElementById('freqTableContainer').innerHTML = freqHtml + '</table>';
+            document.getElementById('foragingTableContainer').innerHTML = forageHtml + '</table>';
+
+            // 四、详情
+            let detailsHtml = '';
+            trainTimes.forEach(t => {
+                let behs = normalBehaviors.filter(b => Math.abs(b.time - t.time) <= windowMs);
+                detailsHtml += `<details><summary class="details-summary">高铁 ${getTrainLabel(t)} | 时间: ${new Date(t.time).toLocaleTimeString()} | 触发动作 ${behs.length} 次</summary><ul>`;
+                behs.forEach(b => detailsHtml += `<li>${b.objId} | ${new Date(b.time).toLocaleTimeString()} | ${behaviorDict[b.code]}</li>`);
+                detailsHtml += '</ul></details>';
+            });
+            document.getElementById('windowDetailsContainer').innerHTML = detailsHtml;
+
+            document.getElementById('resultArea').classList.remove('hidden');
+        } catch(e) { alert("解析失败：" + e.message); }
+    }
+</script>
+</body>
+</html>
